@@ -202,6 +202,7 @@ pub(crate) fn sample_tts_config() -> ResolvedTtsConfig {
                     speed: 1.0,
                 },
             }),
+            openai: None,
         },
     );
 
@@ -254,6 +255,7 @@ pub(crate) fn sample_tts_config() -> ResolvedTtsConfig {
             max_text_length_overridden: true,
             timeout: Duration::from_secs(30),
         }),
+        openai: None,
         personas,
     }
 }

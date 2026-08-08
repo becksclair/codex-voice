@@ -43,8 +43,12 @@ function jobOptions(config: BrowserTtsConfig, settings: WebSettings) {
   const provider = settings.provider === "auto" ? undefined : settings.provider;
   const effectiveProvider = provider ?? config.defaultProvider;
   const voice =
-    settings.voice === "provider-default" && effectiveProvider === "google"
-      ? config.providers.google?.voice
+    settings.voice === "provider-default"
+      ? effectiveProvider === "google"
+        ? config.providers.google?.voice
+        : effectiveProvider === "openai"
+          ? config.providers.openai?.voice
+          : undefined
       : settings.voice.startsWith("persona:")
         ? settings.voice.slice("persona:".length)
         : undefined;

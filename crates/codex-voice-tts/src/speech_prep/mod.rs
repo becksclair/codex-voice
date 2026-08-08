@@ -78,6 +78,7 @@ impl SpeechPrepClient {
         let configured = match target.provider {
             ProviderKind::Google => self.config.strategies.google,
             ProviderKind::ElevenLabs => self.config.strategies.elevenlabs,
+            ProviderKind::OpenAi => self.config.strategies.default,
         };
         let strategy = if configured == SpeechPrepStrategy::Off {
             self.config.strategies.default

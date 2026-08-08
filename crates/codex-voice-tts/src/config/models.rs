@@ -6,6 +6,7 @@ use std::time::Duration;
 pub enum ProviderKind {
     Google,
     ElevenLabs,
+    OpenAi,
 }
 
 impl ProviderKind {
@@ -14,6 +15,8 @@ impl ProviderKind {
             Some(Self::Google)
         } else if s.eq_ignore_ascii_case("elevenlabs") {
             Some(Self::ElevenLabs)
+        } else if s.eq_ignore_ascii_case("openai") || s.eq_ignore_ascii_case("openai-compatible") {
+            Some(Self::OpenAi)
         } else {
             None
         }
@@ -119,6 +122,7 @@ pub struct ResolvedTtsConfig {
     pub speech_prep: Option<SpeechPrepConfig>,
     pub google: Option<GoogleRuntimeConfig>,
     pub elevenlabs: Option<ElevenLabsRuntimeConfig>,
+    pub openai: Option<OpenAiRuntimeConfig>,
     pub personas: HashMap<String, ResolvedPersona>,
 }
 
@@ -145,6 +149,17 @@ pub struct SpeechPrepConfig {
 #[derive(Debug, Clone)]
 pub struct GoogleRuntimeConfig {
     pub api_key: String,
+    pub base_url: String,
+    pub voice: String,
+    pub models: Vec<String>,
+    pub inline_audio_tags: Option<bool>,
+    pub max_text_length: usize,
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenAiRuntimeConfig {
+    pub api_key: Option<String>,
     pub base_url: String,
     pub voice: String,
     pub models: Vec<String>,
@@ -181,10 +196,16 @@ pub struct ResolvedPersona {
     pub prompt_constraints: Vec<String>,
     pub google: Option<GooglePersonaConfig>,
     pub elevenlabs: Option<ElevenLabsPersonaConfig>,
+    pub openai: Option<OpenAiPersonaConfig>,
 }
 
 #[derive(Debug, Clone)]
 pub struct GooglePersonaConfig {
+    pub voice_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenAiPersonaConfig {
     pub voice_name: String,
 }
 

@@ -23,6 +23,7 @@ function providerCanGenerate(config: BrowserTtsConfig | null, provider: string):
   if (provider === "elevenlabs") {
     return Boolean(config?.providers?.elevenlabs && firstPersonaForProvider(config, "elevenlabs"));
   }
+  if (provider === "openai") return Boolean(config?.providers?.openai);
   return false;
 }
 
@@ -44,6 +45,9 @@ function providerModelValues(config: BrowserTtsConfig | null, provider: string):
   } else if (provider === "elevenlabs") {
     const elevenlabs = config?.providers?.elevenlabs;
     for (const model of elevenlabs?.models || []) push(model);
+  } else if (provider === "openai") {
+    const openai = config?.providers?.openai;
+    for (const model of openai?.models || []) push(model);
   }
   return values;
 }
@@ -53,6 +57,9 @@ function providerOptionsFor(config: BrowserTtsConfig | null): SelectOption[] {
   if (providerCanGenerate(config, "google")) options.push({ value: "google", label: "Google" });
   if (providerCanGenerate(config, "elevenlabs")) {
     options.push({ value: "elevenlabs", label: "ElevenLabs" });
+  }
+  if (providerCanGenerate(config, "openai")) {
+    options.push({ value: "openai", label: "OpenAI-compatible" });
   }
   return options;
 }

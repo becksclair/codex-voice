@@ -15,9 +15,16 @@ export interface BrowserElevenLabsConfig {
   timeoutMs: number;
 }
 
+export interface BrowserOpenAiConfig {
+  models: string[];
+  voice: string;
+  timeoutMs: number;
+}
+
 export interface BrowserProviders {
   google?: BrowserGoogleConfig;
   elevenlabs?: BrowserElevenLabsConfig;
+  openai?: BrowserOpenAiConfig;
 }
 
 export interface BrowserSpeechPrepConfig {
@@ -42,6 +49,9 @@ export interface BrowserPersonaConfig {
       useSpeakerBoost: boolean;
       speed: number;
     };
+  };
+  openai?: {
+    voiceName: string;
   };
 }
 

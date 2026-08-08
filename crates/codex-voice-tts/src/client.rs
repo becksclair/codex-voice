@@ -10,6 +10,7 @@ use crate::config::{
 use crate::convert::{concatenate_pcm_chunks, concatenate_wav_chunks, convert_speech};
 use crate::elevenlabs::ElevenLabsSpeechClient;
 use crate::google::GoogleSpeechClient;
+use crate::openai::OpenAiSpeechClient;
 use crate::provider::TtsProvider;
 use crate::speech_prep::{
     collect_bracket_tags, SpeechPrepClient, SpeechPrepContext, SpeechPrepOutput, SpeechPrepTarget,
@@ -27,6 +28,7 @@ pub struct ConfiguredSpeechClient {
     speech_prep: Option<SpeechPrepClient>,
     google: Option<Box<dyn TtsProvider>>,
     elevenlabs: Option<Box<dyn TtsProvider>>,
+    openai: Option<Box<dyn TtsProvider>>,
 }
 
 impl ConfiguredSpeechClient {
@@ -45,7 +47,14 @@ impl ConfiguredSpeechClient {
             .transpose()?
             .map(|client| Box::new(client) as Box<dyn TtsProvider>);
 
-        if google.is_none() && elevenlabs.is_none() {
+        let openai = config
+            .openai
+            .as_ref()
+            .map(|cfg| OpenAiSpeechClient::new(cfg.clone()))
+            .transpose()?
+            .map(|client| Box::new(client) as Box<dyn TtsProvider>);
+
+        if google.is_none() && elevenlabs.is_none() && openai.is_none() {
             return Err(SpeechError::Config(
                 "at least one TTS provider is required".into(),
             ));
@@ -62,6 +71,7 @@ impl ConfiguredSpeechClient {
             speech_prep,
             google,
             elevenlabs,
+            openai,
         })
     }
 
@@ -129,6 +139,7 @@ impl ConfiguredSpeechClient {
         match kind {
             ProviderKind::Google => self.google.as_deref(),
             ProviderKind::ElevenLabs => self.elevenlabs.as_deref(),
+            ProviderKind::OpenAi => self.openai.as_deref(),
         }
     }
 
@@ -136,9 +147,12 @@ impl ConfiguredSpeechClient {
     /// backend-specific "not configured" message when it is absent.
     fn provider(&self, kind: ProviderKind) -> SpeechResult<&dyn TtsProvider> {
         self.provider_opt(kind).ok_or_else(|| {
-            // Debug renders the variant name ("Google"/"ElevenLabs"), preserving
-            // the exact per-provider "not configured" messages verbatim.
-            SpeechError::Unavailable(format!("{kind:?} TTS not configured"))
+            let name = match kind {
+                ProviderKind::Google => "Google",
+                ProviderKind::ElevenLabs => "ElevenLabs",
+                ProviderKind::OpenAi => "OpenAI-compatible",
+            };
+            SpeechError::Unavailable(format!("{name} TTS not configured"))
         })
     }
 
@@ -435,7 +449,7 @@ impl ConfiguredSpeechClient {
 
         let chunk_format = match provider {
             ProviderKind::ElevenLabs => SpeechFormat::Pcm,
-            ProviderKind::Google => request.format,
+            ProviderKind::Google | ProviderKind::OpenAi => request.format,
         };
         let synthesized_chunks = synthesize_ordered(
             chunks.into_iter().enumerate(),
@@ -669,15 +683,17 @@ impl SpeechClient for ConfiguredSpeechClient {
 
         tracing::warn!(%primary_err, provider = ?primary_provider, "primary TTS provider failed, attempting fallback");
 
-        // Fallback follows the selected voice's explicit backend order.
+        // Fallback follows the selected voice's explicit backend order. Try every
+        // later backend in sequence rather than stopping after the first fallback.
         if let Some(persona) = persona {
-            if let Some(fallback_provider) = persona
+            let start = persona
                 .provider_order
                 .iter()
                 .position(|provider| *provider == primary_provider)
-                .and_then(|index| persona.provider_order.get(index + 1))
-                .copied()
-            {
+                .map(|index| index + 1)
+                .unwrap_or(persona.provider_order.len());
+
+            for &fallback_provider in &persona.provider_order[start..] {
                 let fallback_request = if primary_prepared_input.is_some()
                     && self.provider_speech_prep_strategy(fallback_provider, &primary_request)
                         == Some(SpeechPrepStrategy::InlineTags)
@@ -703,9 +719,10 @@ impl SpeechClient for ConfiguredSpeechClient {
                         speech.prepared_input = fallback_prepared_input;
                         return Ok(speech);
                     }
-                    Err(e) => {
-                        tracing::warn!(%e, provider = ?fallback_provider, "fallback TTS provider also failed");
+                    Err(error) if self.is_retryable(&error) => {
+                        tracing::warn!(%error, provider = ?fallback_provider, "fallback TTS provider failed, trying next backend");
                     }
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -726,7 +743,10 @@ mod tests {
     use crate::config::{
         GooglePersonaConfig, GoogleRuntimeConfig, ProviderKind, ResolvedPersona, ResolvedTtsConfig,
     };
-    use codex_voice_core::{SpeechClient, SpeechError, SpeechFormat, SpeechRequest};
+    use crate::provider::TtsProvider;
+    use codex_voice_core::{
+        SpeechClient, SpeechError, SpeechFormat, SpeechRequest, SpeechResult, SynthesizedSpeech,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -748,6 +768,7 @@ mod tests {
                 timeout: Duration::from_secs(120),
             }),
             elevenlabs: None,
+            openai: None,
             personas: std::collections::HashMap::new(),
         }
     }
@@ -797,7 +818,111 @@ mod tests {
                 voice_name: "Sulafat".to_string(),
             }),
             elevenlabs: None,
+            openai: None,
         }
+    }
+
+    struct StubProvider {
+        calls: Arc<AtomicUsize>,
+        name: &'static str,
+        succeeds: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl TtsProvider for StubProvider {
+        fn supports_inline_audio_tags(&self, _request: &SpeechRequest) -> bool {
+            false
+        }
+
+        fn resolved_model_id(&self, _request: &SpeechRequest) -> SpeechResult<String> {
+            Ok(self.name.to_string())
+        }
+
+        fn max_text_length(&self, _request: &SpeechRequest) -> usize {
+            1_000
+        }
+
+        async fn synthesize(
+            &self,
+            request: &SpeechRequest,
+            _persona: Option<&ResolvedPersona>,
+            _native_voice: Option<&str>,
+        ) -> SpeechResult<SynthesizedSpeech> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if !self.succeeds {
+                return Err(SpeechError::Unavailable(format!(
+                    "{} unavailable",
+                    self.name
+                )));
+            }
+            Ok(SynthesizedSpeech {
+                bytes: bytes::Bytes::from_static(b"stub-audio"),
+                format: request.format,
+                mime_type: request.format.mime_type().to_string(),
+                prepared_input: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn ordered_fallback_tries_every_later_backend_until_one_succeeds() {
+        let openai_calls = Arc::new(AtomicUsize::new(0));
+        let elevenlabs_calls = Arc::new(AtomicUsize::new(0));
+        let google_calls = Arc::new(AtomicUsize::new(0));
+
+        let mut config = google_only_config();
+        config.default_provider = ProviderKind::OpenAi;
+        config.default_persona = Some("sky".to_string());
+        config.personas.insert(
+            "sky".to_string(),
+            ResolvedPersona {
+                label: "Sky".to_string(),
+                description: "Three backend fallback test".to_string(),
+                provider: ProviderKind::OpenAi,
+                provider_order: vec![
+                    ProviderKind::OpenAi,
+                    ProviderKind::ElevenLabs,
+                    ProviderKind::Google,
+                ],
+                prompt_scene: None,
+                prompt_sample_context: None,
+                prompt_style: None,
+                prompt_pacing: None,
+                prompt_constraints: Vec::new(),
+                google: None,
+                elevenlabs: None,
+                openai: None,
+            },
+        );
+
+        let client = ConfiguredSpeechClient {
+            config,
+            speech_prep: None,
+            openai: Some(Box::new(StubProvider {
+                calls: Arc::clone(&openai_calls),
+                name: "openai",
+                succeeds: false,
+            })),
+            elevenlabs: Some(Box::new(StubProvider {
+                calls: Arc::clone(&elevenlabs_calls),
+                name: "elevenlabs",
+                succeeds: false,
+            })),
+            google: Some(Box::new(StubProvider {
+                calls: Arc::clone(&google_calls),
+                name: "google",
+                succeeds: true,
+            })),
+        };
+
+        let mut request = request(None, None);
+        request.format = SpeechFormat::Wav;
+        let speech = client.synthesize(&request).await.unwrap();
+
+        assert_eq!(speech.bytes.as_ref(), b"stub-audio");
+        assert_eq!(openai_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(elevenlabs_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(google_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

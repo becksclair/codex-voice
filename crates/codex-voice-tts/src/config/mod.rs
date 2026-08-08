@@ -8,8 +8,9 @@ use codex_voice_core::SpeechError;
 
 pub use models::{
     ElevenLabsPersonaConfig, ElevenLabsRuntimeConfig, ElevenLabsVoiceSettings, GooglePersonaConfig,
-    GoogleRuntimeConfig, ProviderKind, ResolvedPersona, ResolvedTtsConfig, SpeechPrepConfig,
-    SpeechPrepMode, SpeechPrepProviderKind, SpeechPrepStrategies, SpeechPrepStrategy,
+    GoogleRuntimeConfig, OpenAiPersonaConfig, OpenAiRuntimeConfig, ProviderKind, ResolvedPersona,
+    ResolvedTtsConfig, SpeechPrepConfig, SpeechPrepMode, SpeechPrepProviderKind,
+    SpeechPrepStrategies, SpeechPrepStrategy,
 };
 
 #[derive(Debug, Clone)]
@@ -126,6 +127,38 @@ mod tests {
         assert_eq!(prep.max_length, 6000);
         assert_eq!(prep.attempt_timeout, std::time::Duration::from_secs(10));
         assert_eq!(prep.timeout, std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn parses_openai_compatible_provider_without_auth() {
+        let raw = r#"{
+          "version": 1,
+          "defaultVoice": "local",
+          "providers": {
+            "openai": { "models": ["pocket-tts"], "voice": "vera" }
+          },
+          "voices": {
+            "local": {
+              "label": "Local",
+              "description": "Local OpenAI-compatible TTS",
+              "backends": [{ "provider": "openai", "voice": "vera" }]
+            }
+          },
+          "advanced": {
+            "providers": {
+              "openai": { "baseUrl": "http://127.0.0.1:49220/v1", "timeoutMs": 12000 }
+            }
+          }
+        }"#;
+        let resolved = resolve(raw).unwrap();
+        assert_eq!(resolved.default_provider, ProviderKind::OpenAi);
+        let provider = resolved.openai.as_ref().unwrap();
+        assert_eq!(provider.base_url, "http://127.0.0.1:49220/v1");
+        assert_eq!(provider.voice, "vera");
+        assert!(provider.api_key.is_none());
+        let persona = resolved.personas.get("local").unwrap();
+        assert_eq!(persona.provider_order, vec![ProviderKind::OpenAi]);
+        assert_eq!(persona.openai.as_ref().unwrap().voice_name, "vera");
     }
 
     #[test]

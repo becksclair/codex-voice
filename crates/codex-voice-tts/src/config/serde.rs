@@ -24,6 +24,8 @@ pub struct ProviderConfigs {
     pub google: Option<GoogleProviderConfig>,
     #[serde(default)]
     pub elevenlabs: Option<ElevenLabsProviderConfig>,
+    #[serde(default)]
+    pub openai: Option<OpenAiProviderConfig>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +42,13 @@ pub struct ElevenLabsProviderConfig {
     pub text_normalization: String,
     #[serde(default = "default_stream_gain")]
     pub stream_gain: f64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenAiProviderConfig {
+    pub models: Vec<String>,
+    pub voice: String,
 }
 
 fn default_text_normalization() -> String {
@@ -86,6 +95,8 @@ pub enum VoiceBackend {
         #[serde(default)]
         settings: ElevenLabsVoiceSettingsInput,
     },
+    #[serde(rename_all = "camelCase")]
+    Openai { voice: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,11 +158,28 @@ pub struct AdvancedProviderConfigs {
     pub google: AdvancedGoogleProviderConfig,
     #[serde(default)]
     pub elevenlabs: AdvancedElevenLabsProviderConfig,
+    #[serde(default)]
+    pub openai: AdvancedOpenAiProviderConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvancedGoogleProviderConfig {
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub max_input_chars: Option<usize>,
+    #[serde(default)]
+    pub inline_audio_tags: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvancedOpenAiProviderConfig {
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
@@ -392,7 +420,11 @@ fn validate_shape(value: &Value) -> Result<(), SpeechError> {
         .get("providers")
         .ok_or_else(|| SpeechError::Config("missing field at $.providers".into()))?;
     let providers = object(providers, "$.providers")?;
-    validate_keys(providers, &["google", "elevenlabs"], "$.providers")?;
+    validate_keys(
+        providers,
+        &["google", "elevenlabs", "openai"],
+        "$.providers",
+    )?;
     for (name, value) in providers {
         let path = format!("$.providers.{name}");
         let provider = object(value, &path)?;
@@ -403,6 +435,7 @@ fn validate_shape(value: &Value) -> Result<(), SpeechError> {
                 &["models", "textNormalization", "streamGain"],
                 &path,
             )?,
+            "openai" => validate_keys(provider, &["models", "voice"], &path)?,
             _ => unreachable!(),
         }
         validate_string_array(
@@ -411,6 +444,12 @@ fn validate_shape(value: &Value) -> Result<(), SpeechError> {
         )?;
         validate_optional(provider, "textNormalization", &path, validate_string)?;
         validate_optional(provider, "streamGain", &path, validate_number)?;
+        if name == "openai" {
+            validate_string(
+                required(provider, "voice", &path)?,
+                &format!("{path}.voice"),
+            )?;
+        }
     }
 
     let voices = root
@@ -504,10 +543,17 @@ fn validate_shape(value: &Value) -> Result<(), SpeechError> {
                             )?;
                         }
                     }
+                    "openai" => {
+                        validate_keys(backend, &["provider", "voice"], &backend_path)?;
+                        validate_string(
+                            required(backend, "voice", &backend_path)?,
+                            &format!("{backend_path}.voice"),
+                        )?;
+                    }
                     _ => {
                         return Err(SpeechError::Config(format!(
-                        "invalid value at {backend_path}.provider: expected google or elevenlabs"
-                    )))
+                            "invalid value at {backend_path}.provider: expected google, elevenlabs, or openai"
+                        )))
                     }
                 }
             }
@@ -519,7 +565,11 @@ fn validate_shape(value: &Value) -> Result<(), SpeechError> {
         validate_keys(advanced, &["providers", "speechPrep"], "$.advanced")?;
         if let Some(providers) = advanced.get("providers") {
             let providers = object(providers, "$.advanced.providers")?;
-            validate_keys(providers, &["google", "elevenlabs"], "$.advanced.providers")?;
+            validate_keys(
+                providers,
+                &["google", "elevenlabs", "openai"],
+                "$.advanced.providers",
+            )?;
             for (name, value) in providers {
                 let path = format!("$.advanced.providers.{name}");
                 let provider = object(value, &path)?;

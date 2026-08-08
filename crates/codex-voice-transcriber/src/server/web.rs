@@ -11,8 +11,8 @@ use axum::{
 use base64::Engine;
 use codex_voice_core::{SpeechClient, SpeechFormat, SpeechRequest};
 use codex_voice_tts::config::{
-    ElevenLabsPersonaConfig, GooglePersonaConfig, ProviderKind, ResolvedPersona, ResolvedTtsConfig,
-    SpeechPrepMode,
+    ElevenLabsPersonaConfig, GooglePersonaConfig, OpenAiPersonaConfig, ProviderKind,
+    ResolvedPersona, ResolvedTtsConfig, SpeechPrepMode,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
@@ -50,6 +50,8 @@ struct BrowserProviders {
     google: Option<BrowserGoogleConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     elevenlabs: Option<BrowserElevenLabsConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    openai: Option<BrowserOpenAiConfig>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +68,14 @@ struct BrowserGoogleConfig {
     api_key: String,
     #[serde(skip)]
     base_url: String,
+    voice: String,
+    models: Vec<String>,
+    timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserOpenAiConfig {
     voice: String,
     models: Vec<String>,
     timeout_ms: u64,
@@ -95,11 +105,19 @@ struct BrowserPersonaConfig {
     google: Option<BrowserGooglePersonaConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     elevenlabs: Option<BrowserElevenLabsPersonaConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    openai: Option<BrowserOpenAiPersonaConfig>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BrowserGooglePersonaConfig {
+    voice_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserOpenAiPersonaConfig {
     voice_name: String,
 }
 
@@ -146,6 +164,11 @@ impl BrowserTtsConfig {
                         language_code: elevenlabs.language_code.clone(),
                         timeout_ms: duration_millis(elevenlabs.timeout),
                     }),
+                openai: config.openai.as_ref().map(|openai| BrowserOpenAiConfig {
+                    voice: openai.voice.clone(),
+                    models: openai.models.clone(),
+                    timeout_ms: duration_millis(openai.timeout),
+                }),
             },
             speech_prep: config
                 .speech_prep
@@ -175,12 +198,19 @@ fn browser_persona(persona: &ResolvedPersona) -> BrowserPersonaConfig {
             .collect(),
         google: persona.google.as_ref().map(browser_google_persona),
         elevenlabs: persona.elevenlabs.as_ref().map(browser_elevenlabs_persona),
+        openai: persona.openai.as_ref().map(browser_openai_persona),
     }
 }
 
 fn browser_google_persona(google: &GooglePersonaConfig) -> BrowserGooglePersonaConfig {
     BrowserGooglePersonaConfig {
         voice_name: google.voice_name.clone(),
+    }
+}
+
+fn browser_openai_persona(openai: &OpenAiPersonaConfig) -> BrowserOpenAiPersonaConfig {
+    BrowserOpenAiPersonaConfig {
+        voice_name: openai.voice_name.clone(),
     }
 }
 
@@ -207,6 +237,7 @@ fn provider_name(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Google => "google",
         ProviderKind::ElevenLabs => "elevenlabs",
+        ProviderKind::OpenAi => "openai",
     }
 }
 

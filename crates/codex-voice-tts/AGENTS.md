@@ -2,7 +2,7 @@
 
 ## Package Identity
 
-`codex-voice-tts` implements text-to-speech synthesis with Google Gemini TTS and ElevenLabs backends. It loads strict versioned config from the platform config directory (`~/.config/codex-voice/config.json` on Linux), resolves voices, orchestrates ordered backend fallback, and converts provider-native output to the requested format.
+`codex-voice-tts` implements text-to-speech synthesis with Google Gemini TTS, ElevenLabs, and configurable OpenAI-compatible speech backends. It loads strict versioned config from the platform config directory (`~/.config/codex-voice/config.json` on Linux), resolves voices, orchestrates ordered backend fallback, and converts provider-native output to the requested format.
 
 ## Setup & Run
 
@@ -26,6 +26,7 @@ cargo test -p codex-voice-tts google_live_synthesize -- --ignored
 - Orchestration and fallback: `src/client.rs` (`ConfiguredSpeechClient`).
 - Google Gemini client: `src/google.rs` (`GoogleSpeechClient`).
 - ElevenLabs client: `src/elevenlabs.rs` (`ElevenLabsSpeechClient`).
+- OpenAI-compatible client: `src/openai.rs` (`OpenAiSpeechClient`).
 - Format conversion: `src/convert.rs` (`convert_speech`), wraps PCM as WAV in-process; compressed/container outputs require `ffmpeg` on `PATH`.
 - Secret resolution: `src/secret.rs` (`resolve_provider_key`).
 - TTS input sanitization: `src/sanitize.rs` (`sanitize_for_tts`).
@@ -36,7 +37,7 @@ cargo test -p codex-voice-tts google_live_synthesize -- --ignored
 - ✅ DO: Preserve persona context (scene, style, pace) across fallback to the other provider.
 - ✅ DO: Sanitize input text before sending to providers; truncate at `max_text_length`.
 - ❌ DON'T: Log API keys or full synthesized text; print byte size and content type only.
-- ❌ DON'T: Move official OpenAI TTS API support here without a separate client behind the core trait.
+- ❌ DON'T: Special-case one local OpenAI-compatible service in the orchestrator; keep compatibility details behind the dedicated provider client.
 
 ## Touch Points / Key Files
 
@@ -44,6 +45,7 @@ cargo test -p codex-voice-tts google_live_synthesize -- --ignored
 - Config loader: `src/config/mod.rs`
 - Google client: `src/google.rs`
 - ElevenLabs client: `src/elevenlabs.rs`
+- OpenAI-compatible client: `src/openai.rs`
 - Format conversion: `src/convert.rs`
 - Core speech trait: `crates/codex-voice-core/src/speech.rs`
 - CLI diagnostic: `crates/codex-voice-app/src/tts.rs`
@@ -56,6 +58,7 @@ rg -n "ConfiguredSpeechClient|SpeechClient|synthesize" src/client.rs
 rg -n "VoiceConfigLoader|ResolvedTtsConfig|ProviderKind|provider_order" src/config/
 rg -n "GoogleSpeechClient|generateContent|responseModalities" src/google.rs
 rg -n "ElevenLabsSpeechClient|/v1/text-to-speech" src/elevenlabs.rs
+rg -n "OpenAiSpeechClient|/audio/speech" src/openai.rs
 rg -n "convert_speech|pcm_to_wav|ffmpeg" src/convert.rs
 rg -n "sanitize_for_tts|max_text_length" src/sanitize.rs
 rg -n "doctor_tts|TtsDoctor" ../codex-voice-app/src/tts.rs

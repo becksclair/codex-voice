@@ -12,7 +12,7 @@ runtime first:
   refresh.
 - Private Codex transcription endpoint compatibility.
 - Local OpenAI-compatible transcription service for tools such as `summarize`.
-- Local OpenAI-compatible text-to-speech (TTS) service backed by Google Gemini TTS or ElevenLabs.
+- Local OpenAI-compatible text-to-speech (TTS) service backed by Google Gemini TTS, ElevenLabs, or a configurable OpenAI-compatible speech endpoint.
 - Linux KDE/Wayland diagnostics for portal availability.
 - Linux clipboard paste diagnostic using RemoteDesktop portal keyboard events.
 - Cross-platform Tauri 2 desktop shell: a system tray plus plain webview windows
@@ -266,7 +266,9 @@ cargo run -p codex-voice-app --bin codex-voice -- tts bench --models gemini-3.5-
 The version-1 config is strict: unknown, misplaced, and wrongly typed fields are
 rejected with their JSON path. Provider `models` are ordered with the default
 first and selectable alternatives after it; they are not automatic model
-fallbacks.
+fallbacks. An OpenAI-compatible provider is declared as
+`"openai": { "models": ["..."], "voice": "..." }`, and a persona opts into it
+with `{ "provider": "openai", "voice": "..." }` in its ordered `backends` list.
 
 The optional `advanced` object is separate from the normal voice contract and
 should be omitted unless a deployment needs a nondefault override:
@@ -275,13 +277,20 @@ should be omitted unless a deployment needs a nondefault override:
   `maxInputChars`, and `inlineAudioTags`.
 - `advanced.providers.elevenlabs`: the same fields plus `outputFormat` and
   `languageCode`.
+- `advanced.providers.openai`: `baseUrl`, optional `apiKeyEnv`, `timeoutMs`,
+  `maxInputChars`, and `inlineAudioTags`. `baseUrl` is the API root (for example
+  `http://127.0.0.1:49220/v1`); Codex Voice posts to `{baseUrl}/audio/speech`.
+  Omit `apiKeyEnv` for trusted local endpoints that do not require Bearer auth.
+  Codex Voice requests WAV from this upstream and converts it locally to the
+  caller's requested output format, so compatible local engines only need a
+  correct OpenAI-style WAV response.
 - `advanced.speechPrep`: `enabled`, `provider`, ordered `models`, `mode`,
   `reasoningEffort`, `baseUrl`, `authFile`, `thresholdChars`, `maxInputChars`,
   `maxOutputChars`, `attemptTimeoutMs`, `totalTimeoutMs`, `strategies`,
   `tagPalette`, and `capPerformanceTags`.
 
-Provider timeouts default to 30 seconds. Google defaults to 6,000 input
-characters and ElevenLabs v3 to 5,000; `maxInputChars` explicitly overrides
+Provider timeouts default to 30 seconds. Google and OpenAI-compatible providers
+default to 6,000 input characters and ElevenLabs v3 to 5,000; `maxInputChars` explicitly overrides
 the model default. When Google is configured, speech prep defaults to
 `google/gemini-3.6-flash`; deployments without Google fall back to direct
 Codex prep with `gpt-5.6-luna` and no reasoning. Defaults are

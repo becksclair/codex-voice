@@ -6,8 +6,9 @@ use codex_voice_core::SpeechError;
 
 use super::models::{
     ElevenLabsPersonaConfig, ElevenLabsRuntimeConfig, ElevenLabsVoiceSettings, GooglePersonaConfig,
-    GoogleRuntimeConfig, ProviderKind, ResolvedPersona, ResolvedTtsConfig, SpeechPrepConfig,
-    SpeechPrepMode, SpeechPrepProviderKind, SpeechPrepStrategies, SpeechPrepStrategy,
+    GoogleRuntimeConfig, OpenAiPersonaConfig, OpenAiRuntimeConfig, ProviderKind, ResolvedPersona,
+    ResolvedTtsConfig, SpeechPrepConfig, SpeechPrepMode, SpeechPrepProviderKind,
+    SpeechPrepStrategies, SpeechPrepStrategy,
 };
 use super::serde::{
     AdvancedSpeechPrepConfig, ElevenLabsVoiceSettingsInput, SpeechPrepModeInput,
@@ -18,6 +19,7 @@ use super::serde::{
 const CONFIG_VERSION: u8 = 1;
 const DEFAULT_GOOGLE_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io";
+const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_CODEX_SPEECH_PREP_MODEL: &str = "gpt-5.6-luna";
 const DEFAULT_GOOGLE_SPEECH_PREP_MODEL: &str = "google/gemini-3.6-flash";
@@ -25,6 +27,7 @@ const DEFAULT_GOOGLE_VOICE: &str = "Sulafat";
 const DEFAULT_GOOGLE_MAX_INPUT_CHARS: usize = 6_000;
 const DEFAULT_ELEVENLABS_MAX_INPUT_CHARS: usize = 6_000;
 const DEFAULT_ELEVENLABS_V3_MAX_INPUT_CHARS: usize = 5_000;
+const DEFAULT_OPENAI_MAX_INPUT_CHARS: usize = 6_000;
 const DEFAULT_PROVIDER_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_PREP_THRESHOLD_CHARS: usize = 120;
 const DEFAULT_PREP_MAX_INPUT_CHARS: usize = 12_000;
@@ -120,6 +123,13 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
             "ElevenLabs overrides require $.providers.elevenlabs",
         );
     }
+    if file.providers.openai.is_none() && openai_overrides_present(&file.advanced.providers.openai)
+    {
+        return config_error(
+            "$.advanced.providers.openai",
+            "OpenAI-compatible overrides require $.providers.openai",
+        );
+    }
 
     let google = file
         .providers
@@ -131,8 +141,13 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
         .elevenlabs
         .map(|provider| resolve_elevenlabs(provider, &file.advanced.providers.elevenlabs))
         .transpose()?;
+    let openai = file
+        .providers
+        .openai
+        .map(|provider| resolve_openai(provider, &file.advanced.providers.openai))
+        .transpose()?;
 
-    if google.is_none() && elevenlabs.is_none() {
+    if google.is_none() && elevenlabs.is_none() && openai.is_none() {
         return config_error("$.providers", "at least one provider is required");
     }
 
@@ -140,8 +155,14 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
         .voices
         .into_iter()
         .map(|(name, voice)| {
-            resolve_voice(&name, voice, google.is_some(), elevenlabs.is_some())
-                .map(|voice| (name, voice))
+            resolve_voice(
+                &name,
+                voice,
+                google.is_some(),
+                elevenlabs.is_some(),
+                openai.is_some(),
+            )
+            .map(|voice| (name, voice))
         })
         .collect::<Result<HashMap<_, _>, _>>()?;
     let default = personas.get(&file.default_voice).expect("validated above");
@@ -150,6 +171,7 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
         .map(|provider| provider.max_text_length)
         .into_iter()
         .chain(elevenlabs.as_ref().map(|provider| provider.max_text_length))
+        .chain(openai.as_ref().map(|provider| provider.max_text_length))
         .max()
         .unwrap_or(DEFAULT_GOOGLE_MAX_INPUT_CHARS);
     let timeout = google
@@ -157,6 +179,7 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
         .map(|provider| provider.timeout)
         .into_iter()
         .chain(elevenlabs.as_ref().map(|provider| provider.timeout))
+        .chain(openai.as_ref().map(|provider| provider.timeout))
         .max()
         .unwrap_or(Duration::from_millis(DEFAULT_PROVIDER_TIMEOUT_MS));
     let speech_prep = resolve_speech_prep(&file.advanced.speech_prep, google.as_ref())?;
@@ -169,6 +192,7 @@ pub fn resolve_file(file: VoiceConfigFile) -> Result<ResolvedTtsConfig, SpeechEr
         speech_prep,
         google,
         elevenlabs,
+        openai,
         personas,
     })
 }
@@ -206,6 +230,58 @@ fn resolve_google(
         api_key,
         base_url,
         voice: DEFAULT_GOOGLE_VOICE.to_string(),
+        models,
+        inline_audio_tags: advanced.inline_audio_tags,
+        max_text_length,
+        timeout,
+    })
+}
+
+fn resolve_openai(
+    config: super::serde::OpenAiProviderConfig,
+    advanced: &super::serde::AdvancedOpenAiProviderConfig,
+) -> Result<OpenAiRuntimeConfig, SpeechError> {
+    let models = validate_models("$.providers.openai.models", config.models)?;
+    validate_nonempty(&config.voice, "$.providers.openai.voice")?;
+    validate_env_name(
+        advanced.api_key_env.as_deref(),
+        "$.advanced.providers.openai.apiKeyEnv",
+    )?;
+    let api_key = advanced
+        .api_key_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            std::env::var(name).map_err(|_| {
+                SpeechError::Auth(format!("missing API key in environment variable {name}"))
+            })
+        })
+        .transpose()?;
+    if api_key.as_ref().is_some_and(|key| key.trim().is_empty()) {
+        return Err(SpeechError::Auth(
+            "OpenAI-compatible API key environment variable is empty".into(),
+        ));
+    }
+    let base_url = resolve_url(
+        advanced.base_url.as_deref(),
+        DEFAULT_OPENAI_BASE_URL,
+        "$.advanced.providers.openai.baseUrl",
+    )?;
+    let timeout = resolve_timeout(
+        advanced.timeout_ms,
+        DEFAULT_PROVIDER_TIMEOUT_MS,
+        "$.advanced.providers.openai.timeoutMs",
+    )?;
+    let max_text_length = resolve_max_chars(
+        advanced.max_input_chars,
+        DEFAULT_OPENAI_MAX_INPUT_CHARS,
+        "$.advanced.providers.openai.maxInputChars",
+    )?;
+    Ok(OpenAiRuntimeConfig {
+        api_key,
+        base_url,
+        voice: config.voice.trim().to_string(),
         models,
         inline_audio_tags: advanced.inline_audio_tags,
         max_text_length,
@@ -296,6 +372,7 @@ fn resolve_voice(
     config: VoiceConfig,
     google_configured: bool,
     elevenlabs_configured: bool,
+    openai_configured: bool,
 ) -> Result<ResolvedPersona, SpeechError> {
     let path = format!("$.voices.{name}");
     validate_nonempty(&config.label, &format!("{path}.label"))?;
@@ -310,6 +387,7 @@ fn resolve_voice(
     let mut provider_order = Vec::with_capacity(config.backends.len());
     let mut google = None;
     let mut elevenlabs = None;
+    let mut openai = None;
     for (index, backend) in config.backends.into_iter().enumerate() {
         let backend_path = format!("{path}.backends[{index}]");
         match backend {
@@ -345,6 +423,20 @@ fn resolve_voice(
                     },
                 });
             }
+            VoiceBackend::Openai { voice } => {
+                if !openai_configured {
+                    return config_error(
+                        backend_path,
+                        "OpenAI-compatible provider is not configured",
+                    );
+                }
+                if !seen.insert(ProviderKind::OpenAi) {
+                    return config_error(backend_path, "duplicate OpenAI-compatible backend");
+                }
+                validate_nonempty(&voice, &format!("{backend_path}.voice"))?;
+                provider_order.push(ProviderKind::OpenAi);
+                openai = Some(OpenAiPersonaConfig { voice_name: voice });
+            }
         }
     }
     Ok(ResolvedPersona {
@@ -365,6 +457,7 @@ fn resolve_voice(
             .collect(),
         google,
         elevenlabs,
+        openai,
     })
 }
 
@@ -545,6 +638,14 @@ fn resolve_speech_prep(
 }
 
 fn google_overrides_present(config: &super::serde::AdvancedGoogleProviderConfig) -> bool {
+    config.base_url.is_some()
+        || config.api_key_env.is_some()
+        || config.timeout_ms.is_some()
+        || config.max_input_chars.is_some()
+        || config.inline_audio_tags.is_some()
+}
+
+fn openai_overrides_present(config: &super::serde::AdvancedOpenAiProviderConfig) -> bool {
     config.base_url.is_some()
         || config.api_key_env.is_some()
         || config.timeout_ms.is_some()
