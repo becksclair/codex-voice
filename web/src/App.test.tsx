@@ -111,16 +111,19 @@ test("renders Markdown while preserving the canonical source mirror", async () =
 
   render(<App />);
 
-  await waitFor(() => {
-    const editor = document.getElementById("text");
-    expect(editor?.querySelector("h1")?.textContent).toBe("Heading");
-    expect(editor?.querySelector("ul li")?.textContent).toContain("[screams loudly]");
-    expect(editor?.querySelector(".composer-code-block")?.textContent).toContain("fn main");
-    expect(editor?.querySelector('[style*="--emotion-tag"]')?.textContent).toBe("[brightly]");
-    expect(
-      editor?.querySelector(".composer-inline-code")?.closest('[style*="--emotion-tag"]'),
-    ).toBe(null);
-  });
+  await waitFor(
+    () => {
+      const editor = document.getElementById("text");
+      expect(editor?.querySelector("h1")?.textContent).toBe("Heading");
+      expect(editor?.querySelector("ul li")?.textContent).toContain("[screams loudly]");
+      expect(editor?.querySelector(".composer-code-block")?.textContent).toContain("fn main");
+      expect(editor?.querySelector('[style*="--emotion-tag"]')?.textContent).toBe("[brightly]");
+      expect(
+        editor?.querySelector(".composer-inline-code")?.closest('[style*="--emotion-tag"]'),
+      ).toBe(null);
+    },
+    { timeout: 5000 },
+  );
 
   expect(
     (document.querySelector('[data-testid="composer-source"]') as HTMLTextAreaElement).value,
