@@ -1,0 +1,12 @@
+version = 1
+name = "codex-voice"
+
+[setup]
+script = '''
+set -euo pipefail
+cd "$CODEX_WORKTREE_PATH"
+mise trust --yes "$CODEX_WORKTREE_PATH/mise.toml"
+cargo fetch --locked
+(cd "web" && bun install --frozen-lockfile)
+(cd "webtests" && bun install --frozen-lockfile)
+'''
