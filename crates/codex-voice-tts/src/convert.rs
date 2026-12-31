@@ -202,10 +202,10 @@ fn pcm_to_wav(speech: SynthesizedSpeech) -> SpeechResult<SynthesizedSpeech> {
     {
         let mut writer = hound::WavWriter::new(&mut cursor, wav_spec)
             .map_err(|e| SpeechError::Request(format!("failed to create WAV writer: {e}")))?;
-        for sample in speech.bytes.chunks_exact(2) {
+        for sample in speech.bytes.as_chunks::<2>().0 {
             // Google returns little-endian 16-bit PCM despite the L16 media type name.
             writer
-                .write_sample(i16::from_le_bytes([sample[0], sample[1]]))
+                .write_sample(i16::from_le_bytes(*sample))
                 .map_err(|e| SpeechError::Request(format!("failed to write WAV sample: {e}")))?;
         }
         writer
