@@ -165,39 +165,6 @@ runs the backend alone; `mise run verify` includes `web-check` and `web-test`,
 `mise run setup` builds the frontend before the release binary. The full
 command table lives in the "Web Frontend" section of `AGENTS.md`.
 
-For the immutable Saga release lane, a clean Linux x86-64 checkout can build a
-full-commit-addressed bundle without publishing or deploying it:
-
-```bash
-python3 -m unittest discover -s scripts/tests -v
-scripts/package_linux_amd64.sh "$(git rev-parse HEAD)"
-```
-
-The packager builds the PWA first, emits the archive and `.sha256` sidecar under
-`output/releases/`, validates their exact contract, and smokes the extracted
-binary's `--version`, loopback health, and non-stub embedded PWA.
-
-On protected `main`, `.gitea/workflows/ci.yml` is the production release path.
-After verify/deny/web-E2E succeed, it publishes the deterministic artifact to
-Gitea Generic Packages, reads the archive and sidecar back, verifies byte
-identity, and hands only the full source commit plus archive SHA-256 to the
-least-privileged `saga-deploy` runner. That runner submits the pair through the
-Codex-Voice-bound SSH capability and polls the host-owned deployment job. CI
-contains no Saga install path, unit, package URL, protected-input source, or
-rollback logic.
-
-The central homelab registration owns the reviewed unit, protected-input
-metadata, package identity, artifact validator, health URL, and fixed install
-root. The host controller independently requires the commit to belong to
-protected `main`, validates the exact published artifact, performs the
-transactional fixed-root replacement, retains one `.previous` tree, restarts
-only `codex-voice.service`, and rolls back if health fails. The canonical
-Tailnet ingress remains infrastructure-owned and is not touched by application
-deployment.
-
-A failed CI run can be retried explicitly with the workflow's `release=true`
-manual input; no source-only retry commit is required.
-
 `/web/config` and the `/web/speech*` routes are deliberately unauthenticated
 so the private-network web app can call them without a bearer token. Version 2
 of `/web/config` contains selectable provider/model/persona and stream-capability
@@ -335,86 +302,15 @@ systemctl --user status codex-voice.service codex-voice-server.service
 By default, `codex-voice run` keeps its stable embedded desktop origin at
 `http://localhost:3846`. Set
 `CODEX_VOICE_DESKTOP_ORIGIN=https://voice.heliasar.com` to select the canonical
-Saga service instead. This remote-required mode uses that one origin for the
-Tauri webviews and native service calls. If Saga is unavailable it fails
+remote service instead. This remote-required mode uses that one origin for the
+Tauri webviews and native service calls. If that service is unavailable it fails
 closed: it does not start the embedded service or fall back to direct Codex.
 
-## Homelab Reverse-Proxy Setup and Saga Migration
+## Homelab Setup
 
-Saga proxies `voice.heliasar.com` across the Tailscale network to the service
-host. This lets any Tailnet client reach the PWA and OpenAI-compatible endpoints
-without knowing the backend machine's Tailscale IP. The legacy
-`codex-voice.heliasar.com` hostname redirects to `voice.heliasar.com`.
-
-Asgard is the current canonical backend owner. The migration first accepted
-Codex Voice privately on Saga at `127.0.0.1:3845`. The selected desktop target
-is now the direct remote origin `https://voice.heliasar.com`; an SSH localhost
-forward is not part of the tray architecture. Application-layer Voice remains
-no-auth, so the Saga listener stays loopback-only and canonical ingress stays
-Tailnet-only.
-Saga retains and validates its existing Codex auth; the one active Codex Voice
-XDG config file is resolved from the effective services and migrated separately
-as protected service state.
-
-### Architecture
-
-```
-Client ──https──▶ Saga (Caddy 80/443)
-                    │
-                    └──reverse_proxy──▶ asgard (Tailscale 100.120.202.119:3845)
-```
-
-- **Saga** is the ingress node; Tailnet-bound Caddy owns `80/443`.
-- **asgard** currently runs the actual `codex-voice server` on its explicit
-  Tailscale address; wildcard binds are rejected by the CLI.
-- Caddy handles TLS termination with the wildcard `heliasar.com` certificate.
-
-After private Saga acceptance and separately authorized cutover, a
-host-networked, Tailnet-bound Saga proxy connects Caddy to the loopback backend.
-Asgard is stopped only after canonical Tailnet consumer and remote-tray
-acceptance.
-
-### Saga Caddy cutover seam
-
-Central `configs/services.json` is the owner; the Saga Caddyfile is generated
-output and must not be edited independently. The current canonical site keeps a
-special direct ChatGPT route and sends only the final fallback to Asgard:
-
-```caddy
-voice.heliasar.com {
-    tls /etc/saga-tls/heliasar.com.crt /etc/saga-tls/heliasar.com.key
-    encode zstd gzip
-    @codex_responses {
-        method POST
-        path /_codex/responses
-    }
-    handle @codex_responses {
-        rewrite * /backend-api/codex/responses
-        reverse_proxy https://chatgpt.com {
-            header_up Host chatgpt.com
-        }
-    }
-    handle /_codex/* {
-        respond "Not Found" 404
-    }
-    handle {
-        reverse_proxy 100.120.202.119:3845 {
-            header_up X-Forwarded-Proto https
-            header_up Host {host}
-        }
-    }
-}
-```
-
-After Phase 2 and separate cutover authorization, change the central runtime
-and site upstream from `100.120.202.119:3845`/Asgard to
-`127.0.0.1:3845`/Saga and regenerate. The generated change must affect only the
-final fallback; the `/_codex/responses` and rejecting `/_codex/*` handlers stay
-intact. Canonical acceptance from a Tailnet consumer must prove DNS/TLS,
-health/instance identity, PWA/assets/config, one bounded transcription, and one
-TTS synthesis before Asgard's `codex-voice-server.service` is stopped and
-disabled. Only after that acceptance may the old listener and ownership
-references be removed.
+`voice.heliasar.com` serves the PWA and OpenAI-compatible endpoints to Tailnet
+clients. Asgard runs `codex-voice server` on its explicit Tailscale address;
+wildcard binds are rejected by the CLI.
 
 ### asgard systemd unit
 
