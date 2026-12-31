@@ -28,6 +28,12 @@ ignore = [
     { id = "RUSTSEC-2025-0081", reason = "unmaintained rust-unic crate via Tauri urlpattern; no safe upgrade" },
     { id = "RUSTSEC-2025-0098", reason = "unmaintained rust-unic crate via Tauri urlpattern; no safe upgrade" },
     { id = "RUSTSEC-2025-0100", reason = "unmaintained rust-unic crate via Tauri urlpattern; no safe upgrade" },
+
+    # ashpd 0.13 uses zbus 5, whose helper crates were merged into zbus 6. These
+    # are unmaintained notices, and moving off them needs a breaking upgrade.
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant via ashpd/zbus 5; no safe in-range upgrade" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names via ashpd/zbus 5; no safe in-range upgrade" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive via ashpd/zbus 5; no safe in-range upgrade" },
 ]
 
 [licenses]
